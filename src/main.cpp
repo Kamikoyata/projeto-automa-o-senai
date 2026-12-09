@@ -59,7 +59,7 @@ void setup()
 
 void loop()
 {
-btnDesliga.atualizar();
+  btnDesliga.atualizar();
   float umidade = sensor.readHumidity();
   float temperatura = sensor.readTemperature();
   static String status = "Ok";
@@ -70,45 +70,63 @@ btnDesliga.atualizar();
   String umidade_rua;
   temperatura_rua = pedirParaApiClima("%t").toInt();
   umidade_rua = pedirParaApiClima("%h").toInt();
-
-  if (temperatura >= 28)
-  {
-    digitalWrite(pinLedVermelho, HIGH);
-    digitalWrite(pinLedVerde, LOW);
-    status = "HI-TP";
-  }
-  else if (temperatura < 28)
-  {
-    digitalWrite(pinLedVermelho, LOW);
-    digitalWrite(pinLedVerde, HIGH);
-    status = "OK";
-  }
-
-  else if (btnDesliga.pressionou() && temperatura >= 28)
-  {
-    digitalWrite(pinLedVermelho, LOW);
-    digitalWrite(pinLedVerde, HIGH);
-    status = "HI-TP";
-  }
+  static bool estadoLedVerde = true;
+  static bool estadoLedVermelho = false;
+  static bool estadoAlerta = true;
 
   if (isnan(umidade) || isnan(temperatura))
   {
     Serial.println("Falha ao ler do sensor DHT!");
     lcd.setCursor(0, 1);
     lcd.print("Falha ao ler sensor!");
-    lcd.setCursor(0,1);
-    lcd.print("                    ");
-    
     return;
   }
   else if (millis() - ultimoEnvio_ms > intervaloEnvio_ms)
   {
     ultimoEnvio_ms = millis();
+    lcd.setCursor(0, 1);
+    lcd.print("                    ");
+
     MensagemLCDTemp_Servidores(umidade, temperatura, status);
     MensagemLCDTemp_APIclima(temperatura_rua, umidade_rua);
+
     lcd.setCursor(0, 0);
     lcd.print("temperatura/umidade");
   }
+
+  if (temperatura >= 28)
+  {
+    if (btnDesliga.clicou()) estadoAlerta = !estadoAlerta;
+       if (estadoAlerta)
+    {
+      estadoLedVerde = LOW;
+      estadoLedVermelho = HIGH;
+      status = "HI-TP";
+    }
+    else
+    {
+      estadoLedVerde = LOW;
+      estadoLedVermelho = LOW;
+      status = "HI-TP";
+    }
+  }
+  else if(temperatura > 26 && temperatura < 28)
+  {
+status = "Danger";
+  }
+  else if (temperatura < 28)
+  {
+    estadoLedVerde = HIGH;
+    estadoLedVermelho = LOW;
+    status = "OK";
+  }
+
+
+   
+
+    digitalWrite(pinLedVermelho, estadoLedVermelho);
+    digitalWrite(pinLedVerde, estadoLedVerde);
+
 
 }
 
