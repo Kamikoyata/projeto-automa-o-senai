@@ -14,6 +14,11 @@ const char *nomeRedeWiFi = "SENAI EDUCACIONAL";
 const char *senhaRedeWiFi = "info@134";
 const char *enderecoApiClima = "https://wttr.in/Sao+Caetano+do+Sul?m&lang=pt&format=";
 
+#define NOME_PORTAL "Farm_de_bitcoin_do_Tutu"
+#define SENHA_PORTAL nullptr
+const uint8_t QNT_FALHAS_ABRIR_PORTAL = 3;
+const uint32_t TEMPO_PORTAL_SEG = 120;
+
 #define DHTPIN 4
 #define DHTTYPE DHT22
 #define pinLedVermelho 13
@@ -28,10 +33,34 @@ void MensagemLCDTemp_Servidores(float, float, String);
 String pedirParaApiClima(String);
 void MensagemLCDTemp_APIclima(int, String);
 
+
+#define BROKER "a1vlafyp0y7lts-ats.iot.us-east-1.amazonaws.com"
+#define PORTA_BROKER 8883
+#define CLIENT_ID "esp32-sala-servidores"
+#define CERT_CA "/certs/AmazonRootCA1 (1).pem"
+#define CERT_DISPOSITIVOS "/certs/dispositivo (1).crt"
+#define CERT_CHAVE "/certs/private.key"
+#define BASE_TOPICO "senai134/cadu"
+#define FUSO_HORARIO_LOCAL "<-03>3"
+#define SERVIDOR_NTP_1 "pool.ntp.org"
+#define SERVIDOR_NTP_2 "time.google.com"
+const time_t TS_MINIMO = 1767225600;
+const uint32_t INTERVALO_ENVIO_MS = 5000;
+
+const char *TOPICO_PUB[] = {
+    BASE_TOPICO "/telemetria", //* indice 0  -> envia dados da telemetria
+    BASE_TOPICO "/resposta"    //* indice 1  -> confirma o comando
+};
+
+const char *TOPICO_SUB[] = {
+    BASE_TOPICO "/comando" //* indice 0  -> recebe o comando
+};
+
+ConfigTopicos topicos = {TOPICO_PUB, 2, TOPICO_SUB, 1};
+
 void setup()
 {
   Serial.begin(115200);
-
   pinMode(pinLedVermelho, OUTPUT);
   pinMode(pinLedVerde, OUTPUT);
 
@@ -39,27 +68,32 @@ void setup()
   sensor.begin();
   lcd.init();
   lcd.backlight();
-  WiFi.begin(nomeRedeWiFi, senhaRedeWiFi);
 
-  Serial.print("\n\rIniciando conexão WiFi. . . \n\r");
-  lcd.setCursor(0, 0);
-  lcd.print("Iniciando WiFi");
-  while (WiFi.status() != WL_CONNECTED)
-  {
-    Serial.print("#");
-    delay(500);
-  }
+  configurarDebug(DEBUG_INFO);
 
-  Serial.print("\n\rConectado com sucesso!\n\r");
-  lcd.setCursor(0, 0);
-  lcd.print("Wifi conectado");
-  Serial.printf("Endereço IPv4: %s\n\r", WiFi.localIP().toString().c_str());
-  Serial.printf("Endereço MAC: %s\n\r", WiFi.macAddress().c_str());
+   lcd.setCursor(0, 0);
+  lcd.print("Iniciando WiFi...   ");
+
+  conectividade.registrarCallbackWiFiConectado([]() {
+    Serial.print("\n\rConectado com sucesso!\n\r");
+    lcd.setCursor(0, 0);
+    lcd.print("Wifi conectado      ");
+    Serial.printf("Endereco IPv4: %s\n\r", WiFi.localIP().toString().c_str());
+    Serial.printf("Endereco MAC: %s\n\r", WiFi.macAddress().c_str());
+
+    configTime(-3 * 3600, 0, "pool.ntp.org", "time.google.com");
+  });
+
+  ConfigAWS confAWS = {BROKER, PORTA_BROKER, CLIENT_ID, CERT_CA, CERT_DISPOSITIVOS, CERT_CHAVE};
+  conectividade.beginAWS({nomeRedeWiFi, senhaRedeWiFi}, confAWS, topicos);
+
 }
 
 void loop()
 {
   btnDesliga.atualizar();
+  conectividade.update();
+
   float umidade = sensor.readHumidity();
   float temperatura = sensor.readTemperature();
   static String status = "Ok";
@@ -92,12 +126,29 @@ void loop()
 
     lcd.setCursor(0, 0);
     lcd.print("temperatura/umidade");
-  }
 
+    lcd.setCursor(0, 3);
+    lcd.print(conectividade.mqttConectado() ? "AWS: OK " : "AWS: OFF");
+
+    JsonDocument doc;
+    doc["dispositivo"] = CLIENT_ID;
+    doc["temperatura_sala"] = temperatura;
+    doc["umidade_sala"] = umidade;
+    doc["temperatura_externa"] = temperatura_rua;
+    doc["umidade_externa"] = umidade_rua.toInt();
+    doc["status"] = status;
+    doc["timestamp"] =  (long)time(nullptr);
+
+    String payload;
+    serializeJson(doc, payload);
+    conectividade.publicar(0, payload);
+    Serial.printf("\n\rEnviado AWS: %s\n\r", payload.c_str());
+  }
   if (temperatura >= 28)
   {
-    if (btnDesliga.clicou()) estadoAlerta = !estadoAlerta;
-       if (estadoAlerta)
+    if (btnDesliga.clicou())
+      estadoAlerta = !estadoAlerta;
+    if (estadoAlerta)
     {
       estadoLedVerde = LOW;
       estadoLedVermelho = HIGH;
@@ -110,9 +161,9 @@ void loop()
       status = "HI-TP";
     }
   }
-  else if(temperatura > 26 && temperatura < 28)
+  else if (temperatura > 26 && temperatura < 28)
   {
-status = "Danger";
+    status = "Risco";
   }
   else if (temperatura < 28)
   {
@@ -121,13 +172,8 @@ status = "Danger";
     status = "OK";
   }
 
-
-   
-
-    digitalWrite(pinLedVermelho, estadoLedVermelho);
-    digitalWrite(pinLedVerde, estadoLedVerde);
-
-
+  digitalWrite(pinLedVermelho, estadoLedVermelho);
+  digitalWrite(pinLedVerde, estadoLedVerde);
 }
 
 void MensagemLCDTemp_Servidores(float umidade, float temperatura, String status)
@@ -165,3 +211,4 @@ String pedirParaApiClima(String codigo)
   http.end();
   return resposta;
 }
+
